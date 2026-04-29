@@ -1,0 +1,123 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// A virtual creator. Multi-tenant: every other table references a Character.
+model Character {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  displayName   String
+  bio           String
+  // Visual + voice config (free-form JSON: hair, age range, style, refs, etc.)
+  visualSpec    String   // JSON string
+  // Personality config: tone, interests, boundaries (hard "won't say X")
+  personaSpec   String   // JSON string
+  // Compliance: AI disclosure must be present in bio. Enforced at write time.
+  disclosed     Boolean  @default(true)
+  // Pykaso character ID once trained
+  pykasoCharId  String?
+  trainedAt     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  subscribers   Subscriber[]
+  conversations Conversation[]
+  media         MediaAsset[]
+  jobs          Job[]
+}
+
+// Inbound fan / subscriber. Identified by externalId from the source platform.
+model Subscriber {
+  id          String   @id @default(cuid())
+  characterId String
+  externalId  String   // Fanvue user id (or mock id)
+  handle      String?
+  tier        String?  // e.g., "free", "vip"
+  // Hard age-gate flag - platform handles 2257; we mirror their signal
+  ageVerified Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  character     Character     @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+
+  @@unique([characterId, externalId])
+}
+
+model Conversation {
+  id           String    @id @default(cuid())
+  characterId  String
+  subscriberId String
+  // Optional summary used to compress old context
+  summary      String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  character  Character  @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  subscriber Subscriber @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+  messages   Message[]
+
+  @@unique([characterId, subscriberId])
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String
+  // "in" = from subscriber, "out" = from character (LLM-generated)
+  direction      String
+  content        String
+  // Optional media attached to outgoing PPV/free messages
+  mediaAssetId   String?
+  // Has this been sent to the platform? (out only)
+  delivered      Boolean  @default(false)
+  // Did a human approve this reply before sending? null = no review required
+  approvedBy     String?
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  mediaAsset   MediaAsset?  @relation(fields: [mediaAssetId], references: [id])
+
+  @@index([conversationId, createdAt])
+}
+
+model MediaAsset {
+  id          String   @id @default(cuid())
+  characterId String
+  kind        String   // "image" | "video"
+  // Local file path or remote URL
+  url         String
+  // Pykaso job id that produced it
+  pykasoJobId String?
+  prompt      String?
+  // SHA256 or similar content hash
+  contentHash String?
+  // AI-disclosure: must be true for compliance
+  aiTagged    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  messages  Message[]
+}
+
+// Async work units (Pykaso training/generation, scheduled posts, etc.)
+model Job {
+  id          String   @id @default(cuid())
+  characterId String?
+  kind        String   // "pykaso.train" | "pykaso.generate_image" | "pykaso.generate_video" | "pykaso.upscale" | "pykaso.face_swap"
+  status      String   @default("pending") // pending | running | done | failed
+  payload     String   // JSON
+  result      String?  // JSON
+  error       String?
+  attempts    Int      @default(0)
+  createdAt   DateTime @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+
+  character Character? @relation(fields: [characterId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+}

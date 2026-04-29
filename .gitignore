@@ -1,0 +1,16 @@
+node_modules
+dist
+.env
+.env.local
+*.log
+.DS_Store
+
+# SQLite local dev DB
+prisma/dev.db
+prisma/dev.db-journal
+
+# Local media storage
+storage/
+
+# Coverage
+coverage/
